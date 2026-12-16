@@ -38,12 +38,11 @@ export function createLiveUsageController(orca, options = {}) {
   const debounceMs = options.debounceMs ?? STATUS_CHANGE_DEBOUNCE_MS
 
   const cache = createFileScanCache()
+  const candidateStorage = options.storage ?? orca.storage
   const storageApi =
-    options.storage && typeof options.storage.get === 'function' && typeof options.storage.set === 'function'
-      ? options.storage
-      : orca.storage && typeof orca.storage.get === 'function' && typeof orca.storage.set === 'function'
-        ? orca.storage
-        : null
+    candidateStorage && typeof candidateStorage.get === 'function' && typeof candidateStorage.set === 'function'
+      ? candidateStorage
+      : null
   let config = {
     uiLanguage: 'auto',
     pollIntervalSeconds: DEFAULT_POLL_INTERVAL_SECONDS,
@@ -141,7 +140,7 @@ export function createLiveUsageController(orca, options = {}) {
     }
   }
 
-  /** Newest-first window: drop entries older than HISTORY_MAX_AGE_MS, keep the last HISTORY_MAX_TURNS. */
+  /** Time-ordered window: drop entries older than HISTORY_MAX_AGE_MS, keep the newest HISTORY_MAX_TURNS. */
   function trimHistory(entries) {
     const cutoff = Date.now() - HISTORY_MAX_AGE_MS
     const kept = entries.filter((entry) => entry.t >= cutoff)
