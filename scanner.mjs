@@ -8,6 +8,7 @@ import {
   computeDecodeTps,
   computeHitRate,
   computePrefillTokens,
+  computeWindowSummary,
   estimateCostUsd,
   optionalNonNegativeNumber,
   parseTimestampMs,
@@ -1504,8 +1505,17 @@ export function scanRecentTurns(options = {}) {
     .map((t) => t.prefillTokens)
     .filter((v) => typeof v === 'number' && Number.isFinite(v))
 
+  const byProvider = {}
+  for (const provider of detectedProviders) {
+    byProvider[provider] = computeWindowSummary(sorted.filter((turn) => turn.provider === provider))
+  }
+
   return {
     turns: sorted,
+    dashboard: {
+      overall: computeWindowSummary(sorted),
+      byProvider
+    },
     summary: {
       latestTurn: sorted[0] ?? null,
       activeProviders: [...detectedProviders].sort(),

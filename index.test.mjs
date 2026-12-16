@@ -11,6 +11,8 @@ import {
   computeDecodeTps,
   computeHitRate,
   computePrefillTokens,
+  computePrefillTps,
+  computeWindowSummary,
   estimateCostUsd,
   formatCostUsd,
   formatLocalTime,
@@ -124,6 +126,91 @@ test('computePrefillTokens sums fresh + cached prompt tokens and reports unavail
   assert.equal(computePrefillTokens(Number.NaN, Number.POSITIVE_INFINITY), null)
 })
 
+test('computePrefillTps divides prefill tokens by TTFT with sample guards', () => {
+  assert.equal(computePrefillTps(1000, 500), 2000)
+  assert.equal(computePrefillTps(2500, 1000), 2500)
+  // Below MIN_SAMPLE_MS: tiny/instant TTFT must not produce absurd rates.
+  assert.equal(computePrefillTps(1000, 249), null)
+  assert.equal(computePrefillTps(1000, 0), null)
+  // Missing prefill tokens or TTFT: unavailable, never a fabricated number.
+  assert.equal(computePrefillTps(0, 1000), null)
+  assert.equal(computePrefillTps(null, 1000), null)
+  assert.equal(computePrefillTps(1000, null), null)
+  assert.equal(computePrefillTps(1000, -1), null)
+})
+
+test('computeWindowSummary uses token-weighted decode rate and honest prefill coverage', () => {
+  const turns = [
+    {
+      provider: 'a', endedAt: 3000, outputTokens: 300, decodeMs: 2000, ttftMs: 500,
+      prefillTokens: 2000, inputTokens: 0, cacheReadTokens: 0, hitPct: 90,
+      costUsd: 0.01, costEstimated: true
+    },
+    {
+      provider: 'b', endedAt: 2000, outputTokens: 100, decodeMs: 1000, ttftMs: null,
+      prefillTokens: null, inputTokens: 500, cacheReadTokens: 500, hitPct: 50, costUsd: null
+    },
+    {
+      provider: 'a', endedAt: 1000, outputTokens: 50, decodeMs: 100, ttftMs: 100,
+      prefillTokens: null, inputTokens: 0, cacheReadTokens: 0, hitPct: null, costUsd: null
+    }
+  ]
+  const agg = computeWindowSummary(turns)
+
+  assert.equal(agg.turnCount, 3)
+  assert.equal(agg.totalOutputTokens, 450)
+
+  // Token-weighted decode: (300 + 100) tokens / (2000 + 1000) ms = 133.3 tok/s.
+  // The third turn (decodeMs 100 < MIN_SAMPLE_MS) is excluded entirely.
+  // A naive mean of per-turn rates would give (150 + 100) / 2 = 125 — assert it is not that.
+  assert.ok(Math.abs(agg.decodeTps - 400 / 3) < 1e-9)
+  assert.notEqual(Math.round(agg.decodeTps * 10) / 10, 125)
+  assert.equal(agg.decodeTurnsWithData, 2)
+  assert.equal(agg.decodeMsTotal, 3000)
+
+  // Prefill total falls back to input + cache-read when prefillTokens is absent;
+  // the third turn has no prompt data at all -> partial coverage, never a silent 0.
+  assert.equal(agg.totalPrefillTokens, 3000)
+  assert.equal(agg.prefillTurnsWithData, 2)
+
+  // Weighted prefill speed: only turn 1 has prefill tokens + TTFT >= MIN_SAMPLE_MS.
+  assert.ok(Math.abs(agg.prefillTps - 4000) < 1e-9)
+  assert.equal(agg.prefillTurnsMeasured, 1)
+
+  // Latest turn (max endedAt) secondary rates.
+  assert.equal(agg.latestDecodeTps, 150)
+  assert.ok(Math.abs(agg.latestPrefillTps - 4000) < 1e-9)
+
+  assert.equal(agg.avgHitPct, 70)
+  assert.equal(agg.totalCostUsd, 0.01)
+  assert.equal(agg.costEstimated, true)
+  assert.equal(agg.windowStartMs, 1000)
+  assert.equal(agg.windowEndMs, 3000)
+  assert.equal(agg.windowSpanMs, 2000)
+})
+
+test('computeWindowSummary reports unavailable aggregates for empty or untimed windows', () => {
+  const empty = computeWindowSummary([])
+  assert.equal(empty.turnCount, 0)
+  assert.equal(empty.totalOutputTokens, 0)
+  assert.equal(empty.totalPrefillTokens, null)
+  assert.equal(empty.decodeTps, null)
+  assert.equal(empty.prefillTps, null)
+  assert.equal(empty.latestDecodeTps, null)
+  assert.equal(empty.avgHitPct, null)
+  assert.equal(empty.totalCostUsd, null)
+  assert.equal(empty.windowSpanMs, 0)
+
+  const untimed = computeWindowSummary([
+    { provider: 'a', endedAt: 1000, outputTokens: 10, decodeMs: null, ttftMs: null, hitPct: null }
+  ])
+  assert.equal(untimed.turnCount, 1)
+  assert.equal(untimed.totalOutputTokens, 10)
+  assert.equal(untimed.decodeTps, null)
+  assert.equal(untimed.decodeTurnsWithData, 0)
+  assert.equal(untimed.prefillTps, null)
+})
+
 test('scanRecentTurns surfaces per-turn prefill tokens and a window total', () => {
   withTempHome((home) => {
     const base = 1_795_000_200_000
@@ -148,6 +235,10 @@ test('scanRecentTurns surfaces per-turn prefill tokens and a window total', () =
     assert.equal(result.turns.length, 1)
     assert.equal(result.turns[0].prefillTokens, 1000) // 100 fresh + 900 cache read
     assert.equal(result.summary.totalPrefillTokens, 1000)
+    // Dashboard aggregates ride along on the snapshot for the panel headline.
+    assert.equal(result.dashboard.overall.turnCount, 1)
+    assert.equal(result.dashboard.overall.totalOutputTokens, 200)
+    assert.equal(result.dashboard.byProvider.claude.totalOutputTokens, 200)
   })
 })
 
@@ -920,3 +1011,4 @@ test('Codex mid-turn tail hydration recovers real timing/speed and skips bogus 0
     assert.equal(readCodexInitialModel(p), 'gpt-5.4-codex')
   })
 })
+
