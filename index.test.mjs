@@ -88,7 +88,7 @@ test('orca-plugin.json matches Manifest v2 requirements', () => {
     manifest.capabilities.map((c) => c.kind).sort(),
     ['agent:read', 'settings:own', 'storage:own']
   )
-  assert.equal(manifest.version, '1.1.0')
+  assert.equal(manifest.version, '1.2.0')
 })
 
 test('metrics math computes hit rate, decode tok/s, interval unions, and cost estimates', () => {
@@ -1012,3 +1012,21 @@ test('Codex mid-turn tail hydration recovers real timing/speed and skips bogus 0
   })
 })
 
+
+test('panel dashboard block carries bilingual labels and sits above the KPI grid', () => {
+  const html = readFileSync(join(PLUGIN_DIR, 'panel/index.html'), 'utf8')
+  const dashboardIdx = html.indexOf('id="dashboard"')
+  const kpisIdx = html.indexOf('id="kpis"')
+  assert.ok(dashboardIdx > -1, 'dashboard element present')
+  assert.ok(dashboardIdx < kpisIdx, 'dashboard renders above the KPI grid')
+
+  // Every new dashboard label exists in both en and zh-CN string tables.
+  for (const key of ['dashboardTitle', 'dashboardEmpty', 'totalDecodeTokens', 'totalPrefillTokens', 'decodeSpeed', 'prefillSpeed', 'turnsSpan', 'coverageOf']) {
+    const occurrences = html.split(`${key}:`).length - 1
+    assert.equal(occurrences, 2, `${key} defined in both languages`)
+  }
+  assert.ok(html.includes('Window Summary'))
+  assert.ok(html.includes('窗口汇总'))
+  assert.ok(html.includes('Total Decode Tokens'))
+  assert.ok(html.includes('生成 Token 总量'))
+})

@@ -15,10 +15,11 @@ Reads bounded tails of local session logs on disk (zero network requests, zero A
 
 ## Features
 
+- **Usage Dashboard**: A headline summary block at the top of the panel with the four window numbers — total decode tokens, total prefill tokens (with an "N of M turns" coverage note when prompt-token data is partial), token-weighted decode speed (`total output tokens / total decode ms`, latest-turn rate as secondary), and prefill speed (`prefill tokens / TTFT`, weighted over the window, latest-turn value as secondary). Also shows the window span (`last N turns · 3h 12m`), average cache-hit %, and total estimated cost. Aggregates respect the provider filter chips and are computed by pure, unit-tested helpers in `metrics.mjs`.
 - **Status Bar Pill**: Live decode speed, cache hit rate with color tone (`>=85%` good, `50–84%` warn, `<50%` low), and hover tooltip with local timestamps.
 - **Sidebar Panel**: KPI summary cards (Latest Speed, Cache Hit, Prefill, TTFT/Duration, Recent Cost), active Orca agent badges, provider filter chips, and per-turn token breakdowns (`In`, `Cache`, `Out`, `CWrite`, `Think`).
 - **Trend Graph**: Dependency-free inline-SVG time series of decode speed (`tok/s`), cache-hit rate (`%`), and prefill tokens across recent turns, with a hover tooltip and an empty state. The worker accumulates a bounded history (last 200 turns, max 24 h) and persists it in the plugin's own storage, so trends survive panel reloads and worker restarts.
-- **Prefill Tokens**: Prompt tokens sent to the model before generation — cached-prompt read plus fresh input — shown as a KPI card (latest turn plus window total) and plotted in the trend graph. Agents whose logs carry no prompt-token data report it as unavailable, never as `0`.
+- **Prefill Tokens**: Prompt tokens sent to the model before generation — cached-prompt read plus fresh input — shown as a KPI card (latest turn plus window total) and plotted in the trend graph. Agents whose logs carry no prompt-token data report it as unavailable, never as `0`. Prefill speed (`tok/s`) applies the same `MIN_SAMPLE_MS` guard as decode so tiny/instant TTFT samples cannot produce absurd rates.
 - **Auto-Refresh**: Polls at a configurable interval (default 10s) and refreshes immediately when an Orca agent finishes a turn (`agent.status.changed`).
 - **Bilingual UI**: English and Simplified Chinese (`Follow Orca` locale by default).
 
