@@ -60,6 +60,151 @@ export function computeDecodeTps(outputTokens, durationMs) {
 }
 
 /**
+ * Prefill speed in tokens/sec: prefill tokens divided by time-to-first-token.
+ * Reuses the MIN_SAMPLE_MS guard so tiny/instant TTFT samples do not produce
+ * absurd rates. Returns null when prefill tokens or TTFT are unavailable.
+ */
+export function computePrefillTps(prefillTokens, ttftMs) {
+  const tokens = asNonNegativeNumber(prefillTokens)
+  const ms = optionalNonNegativeNumber(ttftMs)
+  if (tokens <= 0 || ms === null || ms < MIN_SAMPLE_MS) {
+    return null
+  }
+  return tokens / (ms / 1000)
+}
+
+function prefilledTokensOf(turn) {
+  const declared = optionalNonNegativeNumber(turn.prefillTokens)
+  if (declared !== null && declared > 0) {
+    return declared
+  }
+  return computePrefillTokens(turn.inputTokens, turn.cacheReadTokens)
+}
+
+function latestTurnOf(list) {
+  let latest = null
+  for (const turn of list) {
+    if (latest === null) {
+      latest = turn
+      continue
+    }
+    const currentEnded = typeof turn.endedAt === 'number' && Number.isFinite(turn.endedAt) ? turn.endedAt : -Infinity
+    const latestEnded = typeof latest.endedAt === 'number' && Number.isFinite(latest.endedAt) ? latest.endedAt : -Infinity
+    if (currentEnded > latestEnded) {
+      latest = turn
+    }
+  }
+  return latest
+}
+
+/**
+ * Window aggregate for the usage dashboard over normalized turns.
+ * - Decode speed is token-weighted: total output tokens / total decode ms over
+ *   turns with a measured decode window (decodeMs >= MIN_SAMPLE_MS, tokens > 0),
+ *   not a naive mean of per-turn rates.
+ * - Prefill speed is likewise weighted: prefill tokens / summed TTFT over turns
+ *   with both prefill tokens and a TTFT of at least MIN_SAMPLE_MS.
+ * - Prefill totals report coverage (prefillTurnsWithData of turnCount) so turns
+ *   without prompt-token data are never silently counted as 0.
+ * Expects turns as produced by the scanners; order-independent.
+ */
+export function computeWindowSummary(turns) {
+  const list = Array.isArray(turns) ? turns.filter((turn) => turn && typeof turn === 'object') : []
+  let totalOutputTokens = 0
+  let totalPrefillTokens = 0
+  let prefillTurnsWithData = 0
+  let decodeTokens = 0
+  let decodeMsTotal = 0
+  let decodeTurnsWithData = 0
+  let prefillRateTokens = 0
+  let prefillTtftMsTotal = 0
+  let prefillTurnsMeasured = 0
+  let hitSum = 0
+  let hitCount = 0
+  let totalCostUsd = 0
+  let hasCost = false
+  let costEstimated = false
+  let windowStartMs = null
+  let windowEndMs = null
+
+  for (const turn of list) {
+    const output = asNonNegativeNumber(turn.outputTokens)
+    totalOutputTokens += output
+
+    const prefill = prefilledTokensOf(turn)
+    if (prefill !== null) {
+      totalPrefillTokens += prefill
+      prefillTurnsWithData += 1
+    }
+
+    const decodeMs = optionalNonNegativeNumber(turn.decodeMs)
+    if (output > 0 && decodeMs !== null && decodeMs >= MIN_SAMPLE_MS) {
+      decodeTokens += output
+      decodeMsTotal += decodeMs
+      decodeTurnsWithData += 1
+    }
+
+    const ttftMs = optionalNonNegativeNumber(turn.ttftMs)
+    if (prefill !== null && ttftMs !== null && ttftMs >= MIN_SAMPLE_MS) {
+      prefillRateTokens += prefill
+      prefillTtftMsTotal += ttftMs
+      prefillTurnsMeasured += 1
+    }
+
+    const hit = optionalNonNegativeNumber(turn.hitPct)
+    if (hit !== null) {
+      hitSum += hit
+      hitCount += 1
+    }
+
+    const cost = optionalNonNegativeNumber(turn.costUsd)
+    if (cost !== null && cost > 0) {
+      totalCostUsd += cost
+      hasCost = true
+      if (turn.costEstimated === true) {
+        costEstimated = true
+      }
+    }
+
+    const endedAt = typeof turn.endedAt === 'number' && Number.isFinite(turn.endedAt) ? turn.endedAt : null
+    if (endedAt !== null) {
+      windowStartMs = windowStartMs === null ? endedAt : Math.min(windowStartMs, endedAt)
+      windowEndMs = windowEndMs === null ? endedAt : Math.max(windowEndMs, endedAt)
+    }
+  }
+
+  const latest = latestTurnOf(list)
+  const latestTps =
+    latest && typeof latest.tokensPerSecond === 'number' && Number.isFinite(latest.tokensPerSecond)
+      ? latest.tokensPerSecond
+      : latest
+        ? computeDecodeTps(latest.outputTokens, latest.decodeMs)
+        : null
+  const latestPrefill = latest ? prefilledTokensOf(latest) : null
+
+  return {
+    turnCount: list.length,
+    totalOutputTokens,
+    totalPrefillTokens: prefillTurnsWithData > 0 ? totalPrefillTokens : null,
+    prefillTurnsWithData,
+    decodeTps: decodeTurnsWithData > 0 ? decodeTokens / (decodeMsTotal / 1000) : null,
+    decodeMsTotal: decodeTurnsWithData > 0 ? decodeMsTotal : null,
+    decodeTurnsWithData,
+    prefillTps: prefillTurnsMeasured > 0 ? prefillRateTokens / (prefillTtftMsTotal / 1000) : null,
+    prefillTtftMsTotal: prefillTurnsMeasured > 0 ? prefillTtftMsTotal : null,
+    prefillTurnsMeasured,
+    latestDecodeTps: latestTps,
+    latestPrefillTps: latest ? computePrefillTps(latestPrefill, latest.ttftMs) : null,
+    avgHitPct: hitCount > 0 ? hitSum / hitCount : null,
+    totalCostUsd: hasCost && totalCostUsd > 0 ? totalCostUsd : null,
+    costEstimated,
+    windowStartMs,
+    windowEndMs,
+    windowSpanMs: windowStartMs !== null && windowEndMs !== null && windowEndMs > windowStartMs ? windowEndMs - windowStartMs : 0
+  }
+}
+
+/**
  * Union duration of half-open [start, end] millisecond intervals.
  * Prevents double-counting overlapping parallel tool calls or streams.
  */

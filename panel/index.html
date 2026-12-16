@@ -74,6 +74,74 @@
         opacity: 0.55;
         cursor: default;
       }
+      .dashboard {
+        background: var(--orca-card, rgba(148, 163, 184, 0.06));
+        border: 1px solid var(--orca-border, rgba(148, 163, 184, 0.18));
+        border-radius: var(--orca-radius, 6px);
+        padding: 10px 12px;
+        margin-bottom: 10px;
+      }
+      .dashboard-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .dashboard-title {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--orca-muted-foreground, #9ca3af);
+        font-weight: 600;
+      }
+      .dashboard-span {
+        font-size: 10px;
+        color: var(--orca-muted-foreground, #9ca3af);
+        text-align: right;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .dashboard-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px 12px;
+        margin-top: 8px;
+      }
+      .dash-label {
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--orca-muted-foreground, #9ca3af);
+      }
+      .dash-value {
+        margin-top: 1px;
+        font-family: var(--orca-font-mono, ui-monospace, SFMono-Regular, monospace);
+        font-size: 18px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        line-height: 1.2;
+      }
+      .dash-sub {
+        margin-top: 1px;
+        font-size: 10px;
+        color: var(--orca-muted-foreground, #9ca3af);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .dashboard-foot {
+        margin-top: 8px;
+        padding-top: 6px;
+        border-top: 1px dashed var(--orca-border, rgba(148, 163, 184, 0.22));
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        font-size: 10px;
+        color: var(--orca-muted-foreground, #9ca3af);
+        font-family: var(--orca-font-mono, ui-monospace, SFMono-Regular, monospace);
+        font-variant-numeric: tabular-nums;
+      }
       .kpi-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -358,6 +426,7 @@
       <button class="btn" id="refreshBtn" type="button">Refresh</button>
     </div>
 
+    <div class="dashboard" id="dashboard" hidden></div>
     <div class="kpi-grid" id="kpis"></div>
     <div class="graph-card" id="graphCard">
       <div class="graph-head">
@@ -376,6 +445,7 @@
       'use strict'
       var titleEl = document.getElementById('titleEl')
       var metaEl = document.getElementById('meta')
+      var dashboardEl = document.getElementById('dashboard')
       var kpisEl = document.getElementById('kpis')
       var agentsEl = document.getElementById('agents')
       var filtersEl = document.getElementById('filters')
@@ -411,6 +481,19 @@
           noPricing: 'No pricing data',
           prefill: 'Prefill',
           noPromptData: 'No prompt-token data',
+          dashboardTitle: 'Window Summary',
+          dashboardEmpty: 'No measured turns in this window yet — numbers appear as agents finish turns.',
+          totalDecodeTokens: 'Total Decode Tokens',
+          totalPrefillTokens: 'Total Prefill Tokens',
+          decodeSpeed: 'Decode Speed',
+          prefillSpeed: 'Prefill Speed',
+          latestPrefix: 'latest ',
+          turnsSpan: function (count, span) { return 'last ' + count + ' turns · ' + span },
+          turnsOnly: function (count) { return 'last ' + count + ' turns' },
+          coverageOf: function (n, m) { return n + ' of ' + m + ' turns' },
+          allTurns: function (m) { return 'all ' + m + ' turns' },
+          avgHitFoot: 'Avg hit ',
+          totalCostFoot: 'Total cost ',
           graphTitle: 'Trend',
           graphEmpty: 'No measured turns yet — history builds up as agents finish turns.',
           graphSpeed: 'Speed',
@@ -458,6 +541,19 @@
           noPricing: '暂无计费数据',
           prefill: '预填充',
           noPromptData: '暂无提示词数据',
+          dashboardTitle: '窗口汇总',
+          dashboardEmpty: '窗口内暂无可测回合——Agent 完成回合后显示数据。',
+          totalDecodeTokens: '生成 Token 总量',
+          totalPrefillTokens: '预填充 Token 总量',
+          decodeSpeed: '生成速度',
+          prefillSpeed: '预填充速度',
+          latestPrefix: '最新 ',
+          turnsSpan: function (count, span) { return '最近 ' + count + ' 个回合 · ' + span },
+          turnsOnly: function (count) { return '最近 ' + count + ' 个回合' },
+          coverageOf: function (n, m) { return m + ' 个回合中 ' + n + ' 个有数据' },
+          allTurns: function (m) { return '全部 ' + m + ' 个回合' },
+          avgHitFoot: '平均命中 ',
+          totalCostFoot: '累计费用 ',
           graphTitle: '趋势',
           graphEmpty: '暂无可测回合——Agent 完成回合后逐步积累历史。',
           graphSpeed: '速度',
@@ -512,6 +608,17 @@
         var mins = Math.floor(totalSec / 60)
         var secs = totalSec % 60
         return secs > 0 ? mins + 'm ' + secs + 's' : mins + 'm'
+      }
+
+      // Compact window span for the dashboard header, e.g. "3h 12m" / "42m" / "18s".
+      function fmtSpan(ms) {
+        if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return null
+        var totalSec = Math.round(ms / 1000)
+        if (totalSec < 60) return totalSec + 's'
+        var mins = Math.floor(totalSec / 60)
+        var hours = Math.floor(mins / 60)
+        if (hours > 0) return hours + 'h ' + (mins % 60) + 'm'
+        return mins + 'm'
       }
 
       function fmtTps(tps) {
@@ -624,6 +731,94 @@
         if (className) node.className = className
         if (text !== undefined && text !== null) node.textContent = String(text)
         return node
+      }
+
+      function renderDashboard(snapshot, t) {
+        var dash = snapshot && snapshot.dashboard ? snapshot.dashboard : null
+        var agg = null
+        if (dash) {
+          agg = selectedProvider === 'all' || !dash.byProvider
+            ? dash.overall
+            : dash.byProvider[selectedProvider] || dash.overall
+        }
+        dashboardEl.textContent = ''
+        if (!agg) {
+          dashboardEl.hidden = true
+          return
+        }
+        dashboardEl.hidden = false
+
+        if (agg.turnCount === 0) {
+          dashboardEl.appendChild(el('div', 'empty', t.dashboardEmpty))
+          return
+        }
+
+        var spanText = agg.windowSpanMs > 0 ? fmtSpan(agg.windowSpanMs) : null
+        var head = el('div', 'dashboard-head')
+        head.appendChild(el('span', 'dashboard-title', t.dashboardTitle))
+        head.appendChild(
+          el('span', 'dashboard-span', spanText ? t.turnsSpan(agg.turnCount, spanText) : t.turnsOnly(agg.turnCount))
+        )
+        dashboardEl.appendChild(head)
+
+        var windowSub = spanText ? t.turnsSpan(agg.turnCount, spanText) : t.turnsOnly(agg.turnCount)
+
+        var prefillSub
+        if (agg.totalPrefillTokens == null) {
+          prefillSub = t.noPromptData
+        } else if (agg.prefillTurnsWithData < agg.turnCount) {
+          prefillSub = t.coverageOf(agg.prefillTurnsWithData, agg.turnCount)
+        } else {
+          prefillSub = t.allTurns(agg.turnCount)
+        }
+
+        var decodeSubParts = []
+        if (agg.latestDecodeTps != null) decodeSubParts.push(t.latestPrefix + fmtTps(agg.latestDecodeTps))
+        if (agg.decodeTurnsWithData < agg.turnCount) decodeSubParts.push(t.coverageOf(agg.decodeTurnsWithData, agg.turnCount))
+
+        var prefillSpeedSubParts = []
+        if (agg.latestPrefillTps != null) prefillSpeedSubParts.push(t.latestPrefix + fmtTps(agg.latestPrefillTps))
+        if (agg.prefillTurnsMeasured < agg.turnCount) prefillSpeedSubParts.push(t.coverageOf(agg.prefillTurnsMeasured, agg.turnCount))
+
+        var stats = [
+          {
+            label: t.totalDecodeTokens,
+            value: fmtTokens(agg.totalOutputTokens),
+            sub: windowSub
+          },
+          {
+            label: t.totalPrefillTokens,
+            value: agg.totalPrefillTokens != null ? fmtTokens(agg.totalPrefillTokens) : '--',
+            sub: prefillSub
+          },
+          {
+            label: t.decodeSpeed,
+            value: agg.decodeTps != null ? fmtTps(agg.decodeTps) : '--',
+            sub: decodeSubParts.length > 0 ? decodeSubParts.join(' · ') : windowSub
+          },
+          {
+            label: t.prefillSpeed,
+            value: agg.prefillTps != null ? fmtTps(agg.prefillTps) : '--',
+            sub: prefillSpeedSubParts.length > 0 ? prefillSpeedSubParts.join(' · ') : windowSub
+          }
+        ]
+
+        var grid = el('div', 'dashboard-grid')
+        stats.forEach(function (stat) {
+          var box = el('div', 'dash-stat')
+          box.appendChild(el('div', 'dash-label', stat.label))
+          box.appendChild(el('div', 'dash-value', stat.value))
+          box.appendChild(el('div', 'dash-sub', stat.sub))
+          grid.appendChild(box)
+        })
+        dashboardEl.appendChild(grid)
+
+        var footParts = []
+        if (agg.avgHitPct != null) footParts.push(t.avgHitFoot + fmtHit(agg.avgHitPct))
+        if (agg.totalCostUsd != null) footParts.push(t.totalCostFoot + fmtCost(agg.totalCostUsd, agg.costEstimated))
+        if (footParts.length > 0) {
+          dashboardEl.appendChild(el('div', 'dashboard-foot', footParts.join('  ·  ')))
+        }
       }
 
       function renderKpis(snapshot, t) {
@@ -1000,6 +1195,7 @@
         var scanMs = typeof summary.scanDurationMs === 'number' ? ' (' + summary.scanDurationMs + 'ms)' : ''
         metaEl.textContent = t.meta(count, providerCount, updated, scanMs)
         metaEl.title = summary.scannedAt ? fmtLocalFull(summary.scannedAt) : ''
+        renderDashboard(snapshot, t)
         renderKpis(snapshot, t)
         renderGraph(snapshot, t)
         renderAgents(snapshot)
